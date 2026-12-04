@@ -1,0 +1,403 @@
+/**
+ * jangkimPlace UI 렌더러 (renderer.js)
+ * - 지명 검증 경고, 단계별 로딩 표시, 매거진 여행 블로그 DOM 렌더링,
+ *   라이트박스 확대, 복사/인쇄/추가 추천지 및 스크롤 진행률 바를 담당한다.
+ */
+window.jangkimPlace = window.jangkimPlace || {};
+
+window.jangkimPlace.Renderer = (function () {
+  /** HTML XSS 방지 이스케이프 */
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  /** 토스트 메시지 출력 */
+  let toastTimer = null;
+  function showToast(message) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  /** 지명 검증 실패 경고 배너 표시 */
+  function showValidationError(message) {
+    const alertBox = document.getElementById('validation-alert');
+    const msgEl = document.getElementById('validation-alert-msg');
+    const searchCard = document.getElementById('search-card');
+
+    if (msgEl) msgEl.textContent = message;
+    if (alertBox) alertBox.classList.remove('hidden');
+
+    if (searchCard) {
+      searchCard.classList.remove('shake');
+      void searchCard.offsetWidth;
+      searchCard.classList.add('shake');
+    }
+  }
+
+  function hideValidationError() {
+    const alertBox = document.getElementById('validation-alert');
+    if (alertBox) alertBox.classList.add('hidden');
+  }
+
+  /** 단계별 로딩 UI 제어 */
+  function showLoading(placeQuery, step = 1, message = '') {
+    const loadingSec = document.getElementById('loading-section');
+    const blogSec = document.getElementById('blog-section');
+    const titleEl = document.getElementById('loading-title');
+    const msgEl = document.getElementById('loading-message');
+
+    if (blogSec) blogSec.classList.add('hidden');
+    if (loadingSec) loadingSec.classList.remove('hidden');
+
+    if (titleEl) titleEl.textContent = `'${placeQuery}' 여행 블로그를 준비하고 있습니다`;
+    if (msgEl) {
+      msgEl.textContent = message || '입력하신 여행지가 실제 지명인지 확인하고 있습니다...';
+    }
+
+    const stepNodes = document.querySelectorAll('.progress-step');
+    stepNodes.forEach((node) => {
+      const idx = Number(node.dataset.step);
+      node.classList.remove('active', 'done');
+      if (idx < step) node.classList.add('done');
+      if (idx === step) node.classList.add('active');
+    });
+  }
+
+  function hideLoading() {
+    const loadingSec = document.getElementById('loading-section');
+    if (loadingSec) loadingSec.classList.add('hidden');
+  }
+
+  /** 라이트박스 열기/닫기 */
+  function openLightbox(url, caption) {
+    const modal = document.getElementById('lightbox');
+    const img = document.getElementById('lightbox-img');
+    const cap = document.getElementById('lightbox-caption');
+    if (!modal || !img || !cap) return;
+    img.src = url;
+    img.alt = caption;
+    cap.textContent = caption;
+    modal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeLightbox() {
+    const modal = document.getElementById('lightbox');
+    const img = document.getElementById('lightbox-img');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    if (img) img.src = '';
+    document.body.style.overflow = '';
+  }
+
+  /** 블로그 본문을 클립보드 복사용 플레인 텍스트로 변환 */
+  function buildPlainTextBlog(post) {
+    const lines = [
+      `${post.title}`,
+      `${post.subtitle}`,
+      `위치: ${post.regionSub} (${post.coordinatesText}) | 작성일: ${post.publishedDate}`,
+      '',
+      '[프롤로그]',
+      post.prologueIntro,
+      post.prologueContext,
+      '',
+    ];
+
+    post.entries.forEach((entry) => {
+      lines.push(`========================================`);
+      lines.push(`${entry.index}. ${entry.title} (${entry.timeSlot} · ${entry.category})`);
+      lines.push(entry.storyOpening);
+      lines.push(`- 알고 가면 좋은 정보: ${entry.factHighlight}`);
+      lines.push(entry.storyClosing);
+      lines.push(`- 여행 팁: ${entry.travelTip}`);
+      lines.push('');
+    });
+
+    lines.push('[여행을 마치며]');
+    lines.push(post.epilogue);
+    lines.push('');
+    lines.push(post.tags.join(' '));
+    return lines.join('\n');
+  }
+
+  /** 현재 렌더링된 포스트 보관 (상단 탭메뉴 복사 기능 연동용) */
+  let currentPost = null;
+
+  async function copyCurrentBlogPost() {
+    if (!currentPost) return;
+    const text = buildPlainTextBlog(currentPost);
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('여행 블로그 글이 클립보드에 복사되었습니다.');
+    } catch (_err) {
+      showToast('클립보드 복사를 지원하지 않는 환경입니다.');
+    }
+  }
+
+  /** 완성된 여행 블로그 포스트를 화면에 렌더링 */
+  function renderBlogPost(post, handlers = {}) {
+    currentPost = post;
+    const { onNewSearchClick, onMoreSpotsClick } = handlers;
+    const container = document.getElementById('blog-section');
+    const landingHero = document.getElementById('landing-hero');
+    const tabNav = document.getElementById('blog-tab-nav');
+    if (!container) return;
+
+    if (landingHero) landingHero.classList.add('compact');
+    if (tabNav) tabNav.classList.remove('hidden');
+
+    const coverImgHtml = post.coverImage?.url
+      ? `<img class="blog-hero-bg" src="${escapeHtml(post.coverImage.url)}" alt="${escapeHtml(post.placeName)} 대표 풍경" loading="eager" referrerpolicy="no-referrer" />`
+      : '';
+
+    const coverCreditHtml = post.coverImage?.credit
+      ? `<div class="blog-cover-credit">대표 사진 출처: ${escapeHtml(post.coverImage.credit)}</div>`
+      : '';
+
+    const itineraryHtml = post.entries
+      .map(
+        (entry) => `
+        <li>
+          <a class="itinerary-link" href="#${escapeHtml(entry.anchorId)}">
+            <span class="itinerary-num">${entry.index}</span>
+            <div class="itinerary-info">
+              <span class="itinerary-spot-name">${escapeHtml(entry.title)}</span>
+              <span class="itinerary-spot-sub">${escapeHtml(entry.category)} · ${escapeHtml(entry.distanceLabel)}</span>
+            </div>
+            <span class="itinerary-time">${escapeHtml(entry.timeSlot)}</span>
+          </a>
+        </li>`
+      )
+      .join('');
+
+    const spotsHtml = post.entries
+      .map((entry) => {
+        const photoUrl = entry.photo?.url || post.coverImage?.url || '';
+        const photoCredit = entry.photo?.credit || post.coverImage?.credit || 'Wikimedia Commons';
+        const captionText = `${entry.title} — ${post.placeName} 추천 명소 ${entry.index}`;
+
+        const photoBlock = photoUrl
+          ? `
+            <div class="spot-photo-wrap" data-lightbox-url="${escapeHtml(photoUrl)}" data-lightbox-caption="${escapeHtml(captionText)}">
+              <img
+                class="spot-photo"
+                src="${escapeHtml(photoUrl)}"
+                alt="${escapeHtml(entry.title)} 여행 사진"
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                data-fallback-title="${escapeHtml(entry.title)}"
+              />
+              <span class="spot-photo-zoom-hint">사진 크게 보기</span>
+            </div>
+          `
+          : `<div class="spot-photo-wrap"><div class="spot-photo-fallback">${escapeHtml(entry.title)}</div></div>`;
+
+        const wikiLinkHtml = entry.wikiUrl
+          ? `<div class="spot-links"><a class="spot-wiki-link" href="${escapeHtml(entry.wikiUrl)}" target="_blank" rel="noopener noreferrer">웹 출처(위키백과)에서 자세히 보기 →</a></div>`
+          : '';
+
+        return `
+          <article class="spot-article" id="${escapeHtml(entry.anchorId)}">
+            <header class="spot-header">
+              <div class="spot-badges">
+                <span class="spot-badge-primary">${escapeHtml(entry.badge)}</span>
+                <span class="spot-badge-category">${escapeHtml(entry.category)}</span>
+                <span class="spot-badge-pop">${escapeHtml(entry.popularityLabel)}</span>
+              </div>
+              <h3 class="spot-title">${entry.index}. ${escapeHtml(entry.title)}</h3>
+              <div class="spot-submeta">
+                <span>추천 시간 · ${escapeHtml(entry.timeSlot)}</span>
+                <span>위치 · ${escapeHtml(entry.distanceLabel)}</span>
+                <span>테마 · ${escapeHtml(entry.mood)}</span>
+              </div>
+            </header>
+
+            <figure class="spot-figure">
+              ${photoBlock}
+              <figcaption class="spot-figcaption">
+                <span>${escapeHtml(captionText)}</span>
+                <span>사진: ${escapeHtml(photoCredit)}</span>
+              </figcaption>
+            </figure>
+
+            <div class="spot-body">
+              <p class="spot-story">${escapeHtml(entry.storyOpening)}</p>
+
+              <div class="spot-fact-box">
+                <div class="spot-fact-label">
+                  <span>웹 검색으로 확인한 '${escapeHtml(entry.title)}' 핵심 이야기</span>
+                </div>
+                <p>${escapeHtml(entry.factHighlight)}</p>
+              </div>
+
+              <p class="spot-story">${escapeHtml(entry.storyClosing)}</p>
+
+              <div class="spot-tip-box">
+                <strong>여행자 팁</strong>
+                <span>${escapeHtml(entry.travelTip)}</span>
+              </div>
+
+              ${wikiLinkHtml}
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    const tagsHtml = post.tags.map((t) => `<span class="blog-tag">${escapeHtml(t)}</span>`).join('');
+
+    const overviewLinkHtml = post.overviewWikiUrl
+      ? `<a href="${escapeHtml(post.overviewWikiUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.placeName)} 지역 정보 출처 보기 →</a>`
+      : '';
+
+    container.innerHTML = `
+      <div class="blog-view">
+        <section class="blog-hero">
+          ${coverImgHtml}
+          <div class="blog-hero-overlay"></div>
+          <div class="blog-hero-content">
+            <div class="blog-location-pill">📍 ${escapeHtml(post.regionSub)}</div>
+            <h1 class="blog-title">${escapeHtml(post.title)}</h1>
+            <p class="blog-subtitle">${escapeHtml(post.subtitle)}</p>
+            <div class="blog-meta-row">
+              <span>작성일 ${escapeHtml(post.publishedDate)}</span>
+              <span>·</span>
+              <span>읽는 시간 약 ${post.readMinutes}분</span>
+              <span>·</span>
+              <span>추천 명소 ${post.entries.length}곳</span>
+              <span>·</span>
+              <span>좌표 ${escapeHtml(post.coordinatesText)}</span>
+            </div>
+            ${coverCreditHtml}
+          </div>
+        </section>
+
+        <div class="blog-article">
+          <section class="blog-prologue">
+            <span class="section-kicker">PROLOGUE · 여행을 시작하며</span>
+            <h2>${escapeHtml(post.placeName)}의 공기를 마주한 첫 순간</h2>
+            <p>${escapeHtml(post.prologueIntro)}</p>
+            <blockquote class="place-fact-quote">
+              <div>${escapeHtml(post.prologueContext)}</div>
+              ${overviewLinkHtml}
+            </blockquote>
+          </section>
+
+          <nav class="itinerary-card" aria-label="추천 여행 5곳 목차">
+            <div class="itinerary-header">
+              <h2>${post.isAdditional ? `${escapeHtml(post.placeName)} 추가 추천지 ${post.round}탄 (${post.entries.length}곳)` : `한눈에 보는 ${escapeHtml(post.placeName)} 인기 코스 TOP ${post.entries.length}`}</h2>
+              <span>장소를 클릭하면 해당 여행기로 이동합니다</span>
+            </div>
+            <ol class="itinerary-list">${itineraryHtml}</ol>
+          </nav>
+
+          <section class="spot-list" aria-label="추천 명소 상세 여행기">
+            ${spotsHtml}
+          </section>
+
+          <section class="blog-epilogue">
+            <span class="section-kicker">EPILOGUE · 여행을 마치며</span>
+            <h2>${escapeHtml(post.placeName)}에서의 하루를 기록하며</h2>
+            <p>${escapeHtml(post.epilogue)}</p>
+            <div class="blog-tags">${tagsHtml}</div>
+            <div class="blog-action-bar">
+              <button type="button" class="btn btn-outline" id="copy-blog-btn">블로그 글 복사하기</button>
+              <button type="button" class="btn btn-outline" id="print-blog-btn">인쇄/저장</button>
+              <button type="button" class="btn btn-primary" id="more-spots-btn">추가 추천지</button>
+              <button type="button" class="btn btn-outline" id="another-place-btn">다른 여행지 검색하기</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    `;
+
+    container.classList.remove('hidden');
+
+    // 이미지 로드 실패 시 안전한 시각 폴백 바인딩
+    container.querySelectorAll('img.spot-photo').forEach((img) => {
+      img.addEventListener('error', () => {
+        const wrap = img.closest('.spot-photo-wrap');
+        const fallbackTitle = img.dataset.fallbackTitle || post.placeName;
+        if (post.coverImage?.url && img.src !== post.coverImage.url) {
+          img.src = post.coverImage.url;
+        } else if (wrap) {
+          wrap.innerHTML = `<div class="spot-photo-fallback">${escapeHtml(fallbackTitle)}</div>`;
+        }
+      });
+    });
+
+    const heroBg = container.querySelector('img.blog-hero-bg');
+    if (heroBg) {
+      heroBg.addEventListener('error', () => {
+        heroBg.remove();
+      });
+    }
+
+    // 사진 라이트박스 이벤트 바인딩
+    container.querySelectorAll('[data-lightbox-url]').forEach((wrap) => {
+      wrap.addEventListener('click', () => {
+        openLightbox(wrap.dataset.lightboxUrl, wrap.dataset.lightboxCaption || '');
+      });
+    });
+
+    // 복사/인쇄/추가 추천지/재검색 버튼 이벤트 바인딩
+    const copyBtn = document.getElementById('copy-blog-btn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', copyCurrentBlogPost);
+    }
+
+    const printBtn = document.getElementById('print-blog-btn');
+    if (printBtn) {
+      printBtn.addEventListener('click', () => window.print());
+    }
+
+    const moreBtn = document.getElementById('more-spots-btn');
+    if (moreBtn && typeof onMoreSpotsClick === 'function') {
+      moreBtn.addEventListener('click', onMoreSpotsClick);
+    }
+
+    const anotherBtn = document.getElementById('another-place-btn');
+    if (anotherBtn && typeof onNewSearchClick === 'function') {
+      anotherBtn.addEventListener('click', onNewSearchClick);
+    }
+
+    // 블로그 상단으로 부드럽게 스크롤
+    container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /** 읽기 진행률 바 업데이트 */
+  function updateReadingProgress() {
+    const bar = document.getElementById('reading-progress');
+    const blogSec = document.getElementById('blog-section');
+    if (!bar || !blogSec || blogSec.classList.contains('hidden')) {
+      if (bar) bar.style.width = '0%';
+      return;
+    }
+    const scrollTop = window.scrollY;
+    const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+    const ratio = docHeight > 0 ? Math.min(100, Math.max(0, (scrollTop / docHeight) * 100)) : 0;
+    bar.style.width = `${ratio}%`;
+  }
+
+  return {
+    showValidationError,
+    hideValidationError,
+    showLoading,
+    hideLoading,
+    renderBlogPost,
+    copyCurrentBlogPost,
+    openLightbox,
+    closeLightbox,
+    showToast,
+    updateReadingProgress,
+  };
+})();

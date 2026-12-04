@@ -1,0 +1,23 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment & Secrets
+.env
+.env.*
+
+# Logs & Temp
+*.log
+tmp/
+temp/
+
+# Python / uv cache (로컬 서버·보조 스크립트 실행 시)
+__pycache__/
+*.py[cod]
+.venv/
+.uv-cache/

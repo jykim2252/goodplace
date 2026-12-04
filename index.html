@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>jangkimPlace — 지명만 입력하면 완성되는 추천 여행지 블로그</title>
+  <meta
+    name="description"
+    content="여행하고 싶은 지명을 입력하면 많은 사람들이 좋아하는 장소 명소 5곳과 현장 실사 사진을 찾아 그 곳의 핫플레이스를 안내해 드립니다."
+  />
+
+  <!-- 한글 매거진 폰트 (Noto Sans KR & Noto Serif KR) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- 순수 CSS 모듈 -->
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/landing.css" />
+  <link rel="stylesheet" href="css/blog.css" />
+</head>
+<body>
+  <!-- 읽기 진행률 바 -->
+  <div id="reading-progress" class="reading-progress" aria-hidden="true"></div>
+
+  <!-- 상단 네비게이션 -->
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a href="#" id="brand-home" class="brand-logo" aria-label="jangkimPlace 홈으로 이동">
+        <span class="brand-mark">J</span>
+        <span>jangkimPlace</span>
+        <span class="brand-sub">실시간 추천 여행지 블로그</span>
+      </a>
+      <nav id="blog-tab-nav" class="header-actions header-tab-menu hidden" aria-label="블로그 기능 탭메뉴">
+        <button type="button" id="header-copy-btn" class="btn btn-outline btn-tab">
+          글 복사
+        </button>
+        <button type="button" id="header-print-btn" class="btn btn-outline btn-tab">
+          인쇄/저장
+        </button>
+        <button type="button" id="header-more-btn" class="btn btn-primary btn-tab">
+          추가 추천지
+        </button>
+        <button type="button" id="header-reset-btn" class="btn btn-outline btn-tab">
+          새 여행지 찾기
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- 랜딩 페이지 히어로 & 여행지 지명 입력 섹션 -->
+    <section id="landing-hero" class="landing-hero">
+      <div class="landing-container">
+        <div class="hero-copy">
+          <div class="hero-eyebrow">실시간 웹 검색 · 많은 사람들이 좋아하는 장소 명소 5곳 · 체험형 여행 에세이</div>
+          <h1 class="hero-title">
+            떠나고 싶은 <span class="highlight">지명</span>을 입력하면<br />
+            생생한 여행 블로그가 펼쳐집니다
+          </h1>
+          <p class="hero-desc">
+            도시, 지역, 섬, 국가 등 실제 지명 이름을 입력해 보세요. 많은 사람들이 좋아하는 장소 명소 5곳과
+            현지 사진을 찾아, 그 곳의 핫플레이스를 안내해 드립니다.
+          </p>
+        </div>
+
+        <!-- 여행 장소 입력창 -->
+        <div id="search-card" class="search-card">
+          <form id="search-form" class="search-form" novalidate>
+            <span class="search-icon" aria-hidden="true">🧭</span>
+            <label for="place-input" class="sr-only">여행지 지명 입력</label>
+            <input
+              type="text"
+              id="place-input"
+              class="search-input"
+              placeholder="여행지 지명을 입력하세요 (예: 제주도, 경주, 부산, 교토, 파리)"
+              autocomplete="off"
+              maxlength="40"
+              required
+            />
+            <button type="submit" id="search-submit" class="search-submit">
+              여행 블로그 만들기
+            </button>
+          </form>
+        </div>
+
+        <p class="search-hint">
+          ※ 여행지는 반드시 <strong>실제 지명 이름</strong>(도시·지역·국가·섬 등)만 입력할 수 있으며, 지명이 아닌 단어는 자동으로 안내됩니다.
+        </p>
+
+        <!-- 지명 검증 실패 경고 배너 -->
+        <div id="validation-alert" class="validation-alert hidden" role="alert" aria-live="assertive">
+          <span class="validation-alert-icon" aria-hidden="true">⚠️</span>
+          <div>
+            <p class="validation-alert-title">지명이 아닌 입력입니다</p>
+            <p id="validation-alert-msg" class="validation-alert-msg"></p>
+          </div>
+        </div>
+
+        <!-- 인기 여행지 퀵 칩 -->
+        <div id="popular-chips" class="chip-group" aria-label="인기 여행지 빠른 선택"></div>
+
+        <!-- 최근 검색 기록 칩 -->
+        <div id="recent-chips" class="chip-group hidden" aria-label="최근 작성한 여행 블로그"></div>
+
+        <!-- 서비스 핵심 특징 3가지 -->
+        <div class="feature-strip">
+          <div class="feature-card">
+            <div class="feature-num">01 · PLACE VERIFIED</div>
+            <h3>정확한 지명 검증</h3>
+            <p>지리 API 교차 검증을 통해 실제 지명만 허용하고, 일반 명사나 비지명 입력을 차단합니다.</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-num">02 · LIVE WEB SEARCH</div>
+            <h3>많은 사람들이 좋아하는 장소 명소 5곳</h3>
+            <p>실시간 웹 검색과 조회수 인기도를 결합해 그 곳의 핫플레이스를 안내해 드립니다.</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-num">03 · TRAVEL ESSAY</div>
+            <h3>직접 다녀온 듯한 블로그</h3>
+            <p>아침부터 저녁까지 하루 동선에 맞춰 1인칭 여행기, 핵심 정보, 여행 팁을 한 페이지에 담습니다.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 검색 및 블로그 생성 진행 상태 -->
+    <section id="loading-section" class="loading-section hidden" aria-live="polite">
+      <div class="loading-card">
+        <div class="loading-spinner" aria-hidden="true"></div>
+        <h2 id="loading-title" class="loading-title">여행 블로그를 준비하고 있습니다</h2>
+        <p id="loading-message" class="loading-message">입력하신 여행지가 실제 지명인지 확인 중입니다...</p>
+        <ol class="progress-steps">
+          <li class="progress-step" data-step="1">1. 지명 검증</li>
+          <li class="progress-step" data-step="2">2. 인기 명소 5곳 검색</li>
+          <li class="progress-step" data-step="3">3. 여행지 사진 수집</li>
+          <li class="progress-step" data-step="4">4. 블로그 포스팅 작성</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 생성된 여행 블로그 출력 영역 -->
+    <section id="blog-section" class="hidden" aria-live="polite"></section>
+  </main>
+
+  <!-- 사진 확대 라이트박스 모달 -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="여행 사진 크게 보기">
+    <button type="button" id="lightbox-close" class="lightbox-close" aria-label="닫기">×</button>
+    <div class="lightbox-inner">
+      <img id="lightbox-img" class="lightbox-img" src="" alt="" />
+      <p id="lightbox-caption" class="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- 푸터 -->
+  <footer class="site-footer">
+    <p><strong>jangkimPlace</strong> — 순수 HTML · CSS · JavaScript 실시간 추천 여행지 블로그</p>
+    <p>지명 검증: OpenStreetMap Nominatim · 명소 및 사진 데이터: Wikipedia &amp; Wikimedia Commons</p>
+  </footer>
+
+  <!-- 순수 JS 모듈 (file:// 및 http:// 환경 모두 완벽 호환) -->
+  <script defer src="js/config.js"></script>
+  <script defer src="js/validator.js"></script>
+  <script defer src="js/searchService.js"></script>
+  <script defer src="js/blogWriter.js"></script>
+  <script defer src="js/renderer.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
