@@ -84,6 +84,25 @@ window.jangkimPlace.SearchService = (function () {
   }
 
   /**
+   * 문서 목록 조회. 위키백과는 설명·좌표·조회수를 한 번에 일부 문서만 채워 주므로
+   * 같은 묶음이 완성될 때(batchcomplete)까지 이어서 받아 합친다.
+   */
+  async function fetchWikiPages(endpoint, paramsObj) {
+    const merged = new Map();
+    let next = {};
+    for (let i = 0; i < 8; i++) {
+      const data = await fetchWiki(endpoint, { ...paramsObj, ...next });
+      Object.values(data?.query?.pages || {}).forEach((page) => {
+        const key = page.pageid || page.title;
+        merged.set(key, { ...merged.get(key), ...page });
+      });
+      if (!data?.continue || data.batchcomplete !== undefined) break;
+      next = data.continue;
+    }
+    return [...merged.values()];
+  }
+
+  /**
    * 1. 여행지 지명 자체의 대표 설명, 대표 사진, 영문 제목 수집
    */
   async function fetchPlaceOverview(place) {
@@ -159,11 +178,12 @@ window.jangkimPlace.SearchService = (function () {
   /**
    * 2. Wikipedia 검색/GeoSearch 결과에서 후보 명소 추출
    */
-  async function queryKoWikiBySearch(searchQuery, limit = 20) {
-    const data = await fetchWiki(API.KO_WIKI, {
+  async function queryKoWikiBySearch(searchQuery, limit = 20, sort = 'relevance') {
+    return fetchWikiPages(API.KO_WIKI, {
       action: 'query',
       generator: 'search',
       gsrsearch: searchQuery,
+      gsrsort: sort,
       gsrlimit: String(limit),
       prop: 'extracts|pageimages|coordinates|pageviews|info',
       inprop: 'url',
@@ -173,12 +193,31 @@ window.jangkimPlace.SearchService = (function () {
       piprop: 'thumbnail|name',
       pithumbsize: '1200',
       pvipdays: '60',
+      colimit: 'max',
     });
-    return data?.query?.pages ? Object.values(data.query.pages) : [];
+  }
+
+  /**
+   * 위키백과 '○○의 관광지' 분류에 등록된 명소 조회.
+   * 좌표 검색은 가까운 50곳만 돌려주므로 조금 떨어진 대표 명소(불국사 등)는 이 분류로 찾는다.
+   */
+  async function queryListedAttractions(place, overviewTitle) {
+    const names = [overviewTitle, place.koName];
+    if (/도$/.test(place.koName)) names.push(`${place.cleanKoName.replace(/도$/, '')}특별자치도`);
+    const categories = new Set(names.filter(Boolean).map((n) => n.replace(/\s*\([^)]*\)/g, '').replace(/"/g, '')));
+    for (const name of categories) {
+      const pages = await queryKoWikiBySearch(
+        `deepcat:"${name}의 관광지" nearcoord:${place.maxRadiusKm}km,${place.lat},${place.lon}`,
+        20,
+        'incoming_links_desc'
+      );
+      if (pages.length >= 5) return pages.map((p) => ({ ...p, isListedAttraction: true }));
+    }
+    return [];
   }
 
   async function queryWikiByGeo(endpoint, lat, lon, radius = 10000, limit = 40) {
-    const data = await fetchWiki(endpoint, {
+    return fetchWikiPages(endpoint, {
       action: 'query',
       generator: 'geosearch',
       ggscoord: `${lat}|${lon}`,
@@ -192,13 +231,14 @@ window.jangkimPlace.SearchService = (function () {
       piprop: 'thumbnail|name',
       pithumbsize: '1200',
       pvipdays: '60',
+      colimit: 'max',
       lllang: 'ko',
+      lllimit: 'max',
     });
-    return data?.query?.pages ? Object.values(data.query.pages) : [];
   }
 
   async function queryEnWikiBySearch(searchQuery, limit = 18) {
-    const data = await fetchWiki(API.EN_WIKI, {
+    return fetchWikiPages(API.EN_WIKI, {
       action: 'query',
       generator: 'search',
       gsrsearch: searchQuery,
@@ -211,9 +251,10 @@ window.jangkimPlace.SearchService = (function () {
       piprop: 'thumbnail|name',
       pithumbsize: '1200',
       pvipdays: '60',
+      colimit: 'max',
       lllang: 'ko',
+      lllimit: 'max',
     });
-    return data?.query?.pages ? Object.values(data.query.pages) : [];
   }
 
   /**
@@ -227,7 +268,7 @@ window.jangkimPlace.SearchService = (function () {
     if (koTitles.length === 0) return [];
 
     const unique = [...new Set(koTitles)].slice(0, 20);
-    const data = await fetchWiki(API.KO_WIKI, {
+    return fetchWikiPages(API.KO_WIKI, {
       action: 'query',
       redirects: '1',
       titles: unique.join('|'),
@@ -239,8 +280,8 @@ window.jangkimPlace.SearchService = (function () {
       piprop: 'thumbnail|name',
       pithumbsize: '1200',
       pvipdays: '60',
+      colimit: 'max',
     });
-    return data?.query?.pages ? Object.values(data.query.pages) : [];
   }
 
   /**
@@ -326,7 +367,10 @@ window.jangkimPlace.SearchService = (function () {
     // 거리 보너스 (중심지와 가까울수록 소폭 가산)
     const distanceBonus = distanceKm !== null ? Math.max(0, 8 - distanceKm * 0.15) : 0;
 
-    const totalScore = viewScore + tourismScore + photoScore + langBonus + distanceBonus;
+    // 위키백과 관광지 분류에 등록된 명소 보너스
+    const listedBonus = page.isListedAttraction ? 15 : 0;
+
+    const totalScore = viewScore + tourismScore + photoScore + langBonus + distanceBonus + listedBonus;
 
     return {
       id: `${isKoreanSource ? 'ko' : 'en'}-${page.pageid}`,
@@ -548,18 +592,22 @@ window.jangkimPlace.SearchService = (function () {
 
     notify(2, `'${place.koName}'의 인기 명소 5곳을 웹에서 검색하고 있습니다...`);
 
-    // Step A: 지명 대표 정보 + 한국어 다중 검색 + GeoSearch 병렬 호출
+    // Step A: 지명 대표 정보 + 관광지 분류 + 한국어 다중 검색 병렬 호출
     const cleanName = place.cleanKoName || place.koName;
-    const [overview, koSearch1, koSearch2, koSearch3, koGeo] = await Promise.all([
-      fetchPlaceOverview(place),
+    const overviewPromise = fetchPlaceOverview(place);
+    const [overview, listed, koSearch1, koSearch2, koSearch3] = await Promise.all([
+      overviewPromise,
+      overviewPromise.then((o) => queryListedAttractions(place, o.title)),
       queryKoWikiBySearch(`${cleanName} 관광 명소`, 25),
       queryKoWikiBySearch(`${cleanName} 해수욕장 OR 공원 OR 박물관 OR 사찰 OR 궁 OR 유적 OR 전망대 OR 마을`, 25),
       queryKoWikiBySearch(`${cleanName} 시장 OR 거리 OR 폭포 OR 산 OR 성당 OR 타워 OR 광장 OR 섬`, 22),
-      queryWikiByGeo(API.KO_WIKI, place.lat, place.lon, 10000, 50),
     ]);
 
+    // 관광지 분류가 없거나 부족한 지역만 좌표 주변 검색으로 보강
+    const koGeo = listed.length >= 10 ? [] : await queryWikiByGeo(API.KO_WIKI, place.lat, place.lon, 10000, 50);
+
     const koCandidateMap = new Map();
-    for (const p of [...koSearch1, ...koSearch2, ...koSearch3, ...koGeo]) {
+    for (const p of [...listed, ...koSearch1, ...koSearch2, ...koSearch3, ...koGeo]) {
       if (p && p.pageid && !koCandidateMap.has(p.pageid)) {
         koCandidateMap.set(p.pageid, p);
       }
@@ -616,7 +664,18 @@ window.jangkimPlace.SearchService = (function () {
       }
     }
 
-    const rankedPool = [...dedupMap.values()].sort((a, b) => b.score - a.score);
+    // 이미 고른 명소의 일부이거나 같은 곳인 문서는 제외 (예: 불국사 ↔ 경주 불국사 다보탑)
+    const rankedPool = [];
+    [...dedupMap.values()]
+      .sort((a, b) => b.score - a.score)
+      .forEach((item) => {
+        const key = normalizeSpotKey(item.title);
+        const overlaps = rankedPool.some((picked) => {
+          const [short, long] = [key, normalizeSpotKey(picked.title)].sort((a, b) => a.length - b.length);
+          return short.length >= 3 && long.includes(short);
+        });
+        if (!overlaps) rankedPool.push(item);
+      });
     let top5 = rankedPool.slice(0, 5);
 
     // 극소도시 등으로 5곳 미달 시 반경 제한 완화해 한국어 검색 최상위 보충

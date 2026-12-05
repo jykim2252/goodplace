@@ -596,6 +596,12 @@ button.spot-photo-wrap:focus-visible {
   background: rgba(255, 255, 255, 0.26);
 }
 
+@media (max-width: 768px) {
+  .spot-article {
+    scroll-margin-top: 104px;
+  }
+}
+
 @media (max-width: 680px) {
   .blog-hero {
     min-height: 360px;
