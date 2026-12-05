@@ -12,7 +12,7 @@ jangkimPlace는 API 키 발급이나 백엔드 프록시 없이 브라우저에�
   - `limit=6`
   - `accept-language=ko,en`
 - **응답 활용**: `lat`, `lon`, `class`, `type`, `addresstype`, `importance`, `boundingbox`, `display_name`, `namedetails['name:ko']`, `namedetails['name:en']`
-- **주의사항**: 과도한 연속 요청을 피하기 위해 지명 검증 시 단발 요청만 수행하며 동일 세션 내 결과를 캐싱합니다.
+- **주의사항**: [이용 정책](https://operations.osmfoundation.org/policies/nominatim/)에 따라 1.1초 이상 간격으로 한 번에 1건씩 호출하고, 결과를 `localStorage`에 30일간 캐싱하며, 푸터에 © OpenStreetMap contributors를 표기합니다.
 
 ## 2. Wikipedia Action API (명소 웹 검색, 설명, 인기도, 사진)
 - **Endpoints**:
@@ -30,6 +30,7 @@ jangkimPlace는 API 키 발급이나 백엔드 프록시 없이 브라우저에�
   - `action=query&format=json&origin=*`
   - `generator=search&gsrnamespace=6&gsrsearch=<명소명> <지명> filetype:bitmap&gsrlimit=8`
   - `prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1200`
+- **사진 저작권 표기**: 선정된 모든 사진은 `extmetadata`의 작가, `LicenseShortName`, `LicenseUrl`과 원본 파일 페이지를 화면과 복사본에 함께 표시합니다.
 - **이미지 품질 필터 규칙**:
   - MIME 타입은 `image/jpeg`, `image/png`, `image/webp`만 허용 (SVG, PDF, TIFF 제외)
   - 파일명에 `map`, `locator`, `flag`, `coat`, `logo`, `icon`, `diagram`, `emblem`, `seal`, `plan`, `chart`, `blank`가 포함되면 제외

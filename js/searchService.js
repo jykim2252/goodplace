@@ -1,7 +1,7 @@
 /**
  * jangkimPlace 실시간 웹 검색 엔진 (searchService.js)
  * - Wikipedia Action API (검색, GeoSearch, Pageviews, PageImages) + Wikimedia Commons API
- * - 많은 사람들이 좋아하는 장소 명소 5곳과 추가 추천지 5곳, 각 장소에 맞는 고화질 실사 사진을 수집한다.
+ * - 인기 명소 5곳과 추가 추천지 5곳, 각 장소에 맞는 고화질 실사 사진을 수집한다.
  */
 window.jangkimPlace = window.jangkimPlace || {};
 
@@ -138,7 +138,8 @@ window.jangkimPlace.SearchService = (function () {
     const coverImage = isValidPhoto(thumbUrl, pageImage)
       ? {
           url: thumbUrl,
-          credit: `Wikimedia / Wikipedia (${bestPage.title})`,
+          fileName: pageImage,
+          wikiApi: API.KO_WIKI,
           sourceUrl: bestPage.fullurl || '',
         }
       : null;
@@ -340,7 +341,8 @@ window.jangkimPlace.SearchService = (function () {
       photo: hasPhoto
         ? {
             url: thumbUrl,
-            credit: `Wikimedia / Wikipedia (${title})`,
+            fileName: pageImage,
+            wikiApi: isKoreanSource ? API.KO_WIKI : API.EN_WIKI,
             sourceUrl: page.fullurl || '',
           }
         : null,
@@ -362,7 +364,7 @@ window.jangkimPlace.SearchService = (function () {
       gsrsearch: `${query} filetype:bitmap`,
       gsrlimit: '10',
       prop: 'imageinfo',
-      iiprop: 'url|size|mime|extmetadata',
+      iiprop: 'url|size|mime',
       iiurlwidth: '1200',
     });
 
@@ -391,18 +393,76 @@ window.jangkimPlace.SearchService = (function () {
       const ratio = w / h;
       if (ratio < 0.55 || ratio > 2.8) continue;
 
-      const artistHtml = info.extmetadata?.Artist?.value || '';
-      const artistClean = artistHtml.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 50);
-
       usedUrls.add(url);
       picked.push({
         url,
-        credit: artistClean ? `Wikimedia Commons · ${artistClean}` : 'Wikimedia Commons',
+        width: w,
+        fileName: p.title || '',
+        wikiApi: API.COMMONS,
         sourceUrl: info.descriptionurl || '',
       });
     }
 
     return picked;
+  }
+
+  /** 'File:'·'파일:' 접두어와 밑줄 차이를 없앤 파일명 비교 키 */
+  function fileKey(name) {
+    const base = String(name || '').replace(/^(File|파일):/i, '').replace(/_/g, ' ').trim();
+    return (base.charAt(0).toUpperCase() + base.slice(1)).normalize('NFC');
+  }
+
+  /** 위키미디어 메타데이터(HTML)에서 화면에 보이는 글자만 추출 */
+  function metaText(html) {
+    if (!html) return '';
+    const doc = new DOMParser().parseFromString(String(html), 'text/html');
+    doc.querySelectorAll('style, script, [style*="display"]').forEach((el) => el.remove());
+    return doc.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+
+  /** http(s) 주소만 허용 */
+  function safeUrl(url) {
+    try {
+      const parsed = new URL(url, 'https://commons.wikimedia.org');
+      return url && /^https?:$/.test(parsed.protocol) ? parsed.href : '';
+    } catch (_err) {
+      return '';
+    }
+  }
+
+  /**
+   * 사진마다 작가, 라이선스 이름·링크, 원본 파일 페이지를 채운다.
+   * 문서가 속한 위키에 물으면 Commons 공유 파일과 해당 위키 전용 파일이 모두 조회된다.
+   */
+  async function attachPhotoLicenses(photos) {
+    const pending = photos.filter((p) => p.fileName && !p.license);
+    for (const wikiApi of new Set(pending.map((p) => p.wikiApi))) {
+      const group = pending.filter((p) => p.wikiApi === wikiApi);
+      const titles = [...new Set(group.map((p) => `File:${fileKey(p.fileName)}`))];
+      const data = await fetchWiki(wikiApi, {
+        action: 'query',
+        titles: titles.join('|'),
+        prop: 'imageinfo',
+        iiprop: 'url|size|extmetadata',
+        iiextmetadatafilter: 'Artist|Attribution|Credit|LicenseShortName|LicenseUrl',
+      });
+      const infoByFile = new Map();
+      Object.values(data?.query?.pages || {}).forEach((page) => {
+        if (page.imageinfo?.[0]) infoByFile.set(fileKey(page.title), page.imageinfo[0]);
+      });
+
+      group.forEach((photo) => {
+        const info = infoByFile.get(fileKey(photo.fileName));
+        if (!info) return;
+        const meta = info.extmetadata || {};
+        photo.author =
+          metaText(meta.Attribution?.value) || metaText(meta.Artist?.value) || metaText(meta.Credit?.value);
+        photo.license = metaText(meta.LicenseShortName?.value);
+        photo.licenseUrl = safeUrl(meta.LicenseUrl?.value);
+        photo.sourceUrl = safeUrl(info.descriptionurl) || photo.sourceUrl;
+        photo.width = info.width;
+      });
+    }
   }
 
   /**
@@ -473,6 +533,8 @@ window.jangkimPlace.SearchService = (function () {
       coverImage = { ...spots[0].photo };
     }
 
+    await attachPhotoLicenses([coverImage, ...spots.map((s) => s.photo)].filter(Boolean));
+
     return { coverImage, spots, usedUrls };
   }
 
@@ -484,7 +546,7 @@ window.jangkimPlace.SearchService = (function () {
   async function searchDestination(place, onProgress) {
     const notify = typeof onProgress === 'function' ? onProgress : () => {};
 
-    notify(2, `'${place.koName}'의 많은 사람들이 좋아하는 장소 명소 5곳을 웹에서 검색하고 있습니다...`);
+    notify(2, `'${place.koName}'의 인기 명소 5곳을 웹에서 검색하고 있습니다...`);
 
     // Step A: 지명 대표 정보 + 한국어 다중 검색 + GeoSearch 병렬 호출
     const cleanName = place.cleanKoName || place.koName;
@@ -582,7 +644,8 @@ window.jangkimPlace.SearchService = (function () {
           photo: hasPhoto
             ? {
                 url: thumbUrl,
-                credit: `Wikimedia / Wikipedia (${p.title})`,
+                fileName: p.pageimage || '',
+                wikiApi: API.KO_WIKI,
                 sourceUrl: p.fullurl || '',
               }
             : null,

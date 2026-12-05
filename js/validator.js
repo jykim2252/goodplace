@@ -149,9 +149,76 @@ window.jangkimPlace.Validator = (function () {
   }
 
   /**
-   * Nominatim API 단발 조회 헬퍼
+   * Nominatim 이용 정책(초당 최대 1건, 결과 캐시) 준수용 요청 대기열과 localStorage 캐시
+   * https://operations.osmfoundation.org/policies/nominatim/
    */
-  async function queryNominatim(paramsObj) {
+  const NOMINATIM_INTERVAL_MS = 1100;
+  const NOMINATIM_LAST_KEY = 'jangkimplace_nominatim_last_v1';
+  const NOMINATIM_CACHE_KEY = 'jangkimplace_nominatim_cache_v1';
+  const NOMINATIM_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+  const NOMINATIM_CACHE_MAX = 60;
+  const CACHED_NAME_KEYS = ['name:ko', 'name:en', 'short_name', 'short_name:ko', 'official_name', 'alt_name'];
+
+  let nominatimQueue = Promise.resolve();
+  let lastNominatimAt = 0;
+
+  function readStorage(key, fallback) {
+    try {
+      return JSON.parse(localStorage.getItem(key)) ?? fallback;
+    } catch (_err) {
+      return fallback;
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_err) {
+      // 스토리지 비활성/용량 초과 환경에서는 캐시 없이 동작
+    }
+  }
+
+  /** 검증에 쓰는 필드만 남겨 캐시 용량을 줄인다 */
+  function slimNominatimItem(item) {
+    const namedetails = {};
+    CACHED_NAME_KEYS.forEach((key) => {
+      if (item.namedetails?.[key]) namedetails[key] = item.namedetails[key];
+    });
+    return {
+      lat: item.lat,
+      lon: item.lon,
+      category: item.category || item.class,
+      type: item.type,
+      addresstype: item.addresstype,
+      importance: item.importance,
+      name: item.name,
+      display_name: item.display_name,
+      namedetails,
+      address: { country: item.address?.country, country_code: item.address?.country_code },
+    };
+  }
+
+  function saveNominatimCache(key, items) {
+    const entries = Object.entries(readStorage(NOMINATIM_CACHE_KEY, {})).filter(([k]) => k !== key);
+    entries.push([key, { at: Date.now(), items }]);
+    entries.sort((a, b) => b[1].at - a[1].at);
+    writeStorage(NOMINATIM_CACHE_KEY, Object.fromEntries(entries.slice(0, NOMINATIM_CACHE_MAX)));
+  }
+
+  /** 직전 호출(다른 탭 포함)로부터 최소 간격이 지날 때까지 대기 */
+  async function waitForNominatimSlot() {
+    const last = Math.max(lastNominatimAt, Number(readStorage(NOMINATIM_LAST_KEY, 0)) || 0);
+    const wait = Math.min(last + NOMINATIM_INTERVAL_MS - Date.now(), NOMINATIM_INTERVAL_MS);
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastNominatimAt = Date.now();
+    writeStorage(NOMINATIM_LAST_KEY, lastNominatimAt);
+  }
+
+  /**
+   * Nominatim API 조회 헬퍼 (캐시 우선, 한 번에 1건씩 순차 호출)
+   * @returns {Promise<Array|null>} 통신 실패 시 null
+   */
+  function queryNominatim(paramsObj) {
     const params = new URLSearchParams({
       format: 'jsonv2',
       addressdetails: '1',
@@ -159,17 +226,31 @@ window.jangkimPlace.Validator = (function () {
       limit: '8',
       'accept-language': 'ko,en',
       ...paramsObj,
-    });
-    try {
-      const res = await fetch(`${API.NOMINATIM}?${params.toString()}`, {
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) return [];
-      const data = await res.json();
-      return Array.isArray(data) ? data : [];
-    } catch (_err) {
-      return [];
+    }).toString();
+
+    const cached = readStorage(NOMINATIM_CACHE_KEY, {})[params];
+    if (cached && Date.now() - cached.at < NOMINATIM_CACHE_TTL_MS) {
+      return Promise.resolve(cached.items);
     }
+
+    const request = nominatimQueue.then(async () => {
+      await waitForNominatimSlot();
+      try {
+        const res = await fetch(`${API.NOMINATIM}?${params}`, {
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!Array.isArray(data)) return null;
+        const items = data.map(slimNominatimItem);
+        saveNominatimCache(params, items);
+        return items;
+      } catch (_err) {
+        return null;
+      }
+    });
+    nominatimQueue = request;
+    return request;
   }
 
   /**
@@ -278,14 +359,15 @@ window.jangkimPlace.Validator = (function () {
       return validationCache.get(cacheKey);
     }
 
-    // 1. OpenStreetMap Nominatim 지명 검색 + Wikipedia 교차 확인 병렬 수행
+    // 1. OpenStreetMap Nominatim 지명 검색(1초 간격 순차) + Wikipedia 교차 확인
     const [nomPrimary, nomSettlement, wikiCheck] = await Promise.all([
       queryNominatim({ q: query }),
       queryNominatim({ q: query, featureType: 'settlement' }),
       crossCheckWikipedia(query),
     ]);
 
-    let combinedNom = [...nomPrimary, ...nomSettlement];
+    let lookupFailed = !nomPrimary || !nomSettlement;
+    let combinedNom = [...(nomPrimary || []), ...(nomSettlement || [])];
 
     // 한국어 약칭 도시명(예: 경주, 강릉, 여수, 전주, 교토 등)이 기차역으로 가려질 경우 행정접미사 보조 조회
     let validCandidates = combinedNom
@@ -296,14 +378,16 @@ window.jangkimPlace.Validator = (function () {
       /^[가-힣]{2,4}$/.test(query) && !/(시|군|도|구|읍|면)$/.test(query);
 
     if (validCandidates.length === 0 && isBareKoreanName && !wikiCheck.isExplicitNonGeo) {
-      const [cityNom, countyNom] = await Promise.all([
-        queryNominatim({ q: `${query}시` }),
-        queryNominatim({ q: `${query}군` }),
-      ]);
-      combinedNom = [...combinedNom, ...cityNom, ...countyNom];
-      validCandidates = combinedNom
-        .filter((item) => isValidNominatimCandidate(query, item))
-        .sort((a, b) => rankNominatimCandidate(b) - rankNominatimCandidate(a));
+      // '시'에서 찾으면 '군'은 조회하지 않아 호출 수를 줄인다
+      for (const suffix of ['시', '군']) {
+        const found = await queryNominatim({ q: `${query}${suffix}` });
+        if (!found) lookupFailed = true;
+        combinedNom = [...combinedNom, ...(found || [])];
+        validCandidates = combinedNom
+          .filter((item) => isValidNominatimCandidate(query, item))
+          .sort((a, b) => rankNominatimCandidate(b) - rankNominatimCandidate(a));
+        if (validCandidates.length > 0) break;
+      }
     }
 
     const best = validCandidates[0];
@@ -375,6 +459,11 @@ window.jangkimPlace.Validator = (function () {
       valid: false,
       reason: `'${query}'에 해당하는 실제 여행지 지명을 찾을 수 없습니다. 지명이 아닌 일반 단어는 여행 장소로 입력할 수 없습니다. (예: 제주도, 경주, 부산, 교토, 파리)`,
     };
+    // 일시적인 통신 실패로 생긴 거절은 기억하지 않아 다시 시도할 수 있게 한다
+    if (lookupFailed) {
+      rejected.reason = '지도 서비스에 일시적으로 연결할 수 없어 지명을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+      return rejected;
+    }
     validationCache.set(cacheKey, rejected);
     return rejected;
   }

@@ -10,6 +10,7 @@ window.jangkimPlace = window.jangkimPlace || {};
 
   let isSearching = false;
   let currentSession = null;
+  let shownQuery = '';
 
   /** 최근 검색한 지명 목록 로드 */
   function loadRecentPlaces() {
@@ -59,7 +60,7 @@ window.jangkimPlace = window.jangkimPlace || {};
       return;
     }
     host.classList.remove('hidden');
-    host.innerHTML = `<span class="chip-label">최근 여행기</span>`;
+    host.innerHTML = `<span class="chip-label">최근 본 여행지</span>`;
     recent.forEach((placeName) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -80,7 +81,7 @@ window.jangkimPlace = window.jangkimPlace || {};
     if (input) input.disabled = busy;
     if (submitBtn) {
       submitBtn.disabled = busy;
-      submitBtn.textContent = busy ? '여행기 생성 중...' : '여행 블로그 만들기';
+      submitBtn.textContent = busy ? '블로그 생성 중...' : '여행 블로그 만들기';
     }
     if (headerMoreBtn) headerMoreBtn.disabled = busy;
     if (footerMoreBtn) footerMoreBtn.disabled = busy;
@@ -88,7 +89,10 @@ window.jangkimPlace = window.jangkimPlace || {};
 
   /** 랜딩 초기화 및 재검색 포커스 */
   function focusNewSearch() {
+    if (isSearching) return;
     currentSession = null;
+    shownQuery = '';
+    syncUrl('');
     const landingHero = document.getElementById('landing-hero');
     const blogSec = document.getElementById('blog-section');
     const tabNav = document.getElementById('blog-tab-nav');
@@ -102,6 +106,25 @@ window.jangkimPlace = window.jangkimPlace || {};
     if (input) {
       input.value = '';
       setTimeout(() => input.focus(), 250);
+    }
+  }
+
+  /** 주소창의 ?q= 값 (공유 링크) */
+  function readQueryFromUrl() {
+    return (new URLSearchParams(window.location.search).get('q') || '').trim();
+  }
+
+  /** 현재 여행지를 주소에 반영해 링크로 공유할 수 있게 한다 */
+  function syncUrl(query) {
+    if (readQueryFromUrl() === query) return;
+    const url = new URL(window.location.href);
+    url.hash = '';
+    if (query) url.searchParams.set('q', query);
+    else url.searchParams.delete('q');
+    try {
+      window.history.pushState(null, '', url);
+    } catch (_err) {
+      // file:// 등 주소 변경이 막힌 환경 무시
     }
   }
 
@@ -137,16 +160,18 @@ window.jangkimPlace = window.jangkimPlace || {};
 
       currentSession = searchResult;
 
-      // 4단계: 체험형 여행 블로그 글 작성
+      // 4단계: 안내형 여행 블로그 글 작성
       Renderer.showLoading(
         validPlace.koName,
         4,
-        `'${validPlace.koName}' 인기 명소 ${searchResult.spots.length}곳의 여행 블로그를 집필하고 있습니다...`
+        `'${validPlace.koName}' 인기 명소 ${searchResult.spots.length}곳의 여행 블로그를 작성하고 있습니다...`
       );
       const blogPost = BlogWriter.composeBlogPost(searchResult);
 
       // 최근 검색 저장 & 화면 렌더링
       saveRecentPlace(validPlace.koName);
+      shownQuery = query;
+      syncUrl(query);
       Renderer.hideLoading();
       Renderer.renderBlogPost(blogPost, {
         onNewSearchClick: focusNewSearch,
@@ -195,7 +220,7 @@ window.jangkimPlace = window.jangkimPlace || {};
       Renderer.showLoading(
         placeName,
         4,
-        `'${placeName}' 추가 추천지 ${nextResult.round}탄(${nextResult.spots.length}곳) 블로그를 집필하고 있습니다...`
+        `'${placeName}' 추가 추천지 ${nextResult.round}탄(${nextResult.spots.length}곳) 블로그를 작성하고 있습니다...`
       );
       const nextBlogPost = BlogWriter.composeBlogPost(nextResult);
 
@@ -278,10 +303,28 @@ window.jangkimPlace = window.jangkimPlace || {};
     }
 
     document.addEventListener('keydown', (e) => {
+      if (!Renderer.isLightboxOpen()) return;
       if (e.key === 'Escape') Renderer.closeLightbox();
+      // 라이트박스 안에서 포커스를 받을 요소는 닫기 버튼뿐이므로 밖으로 나가지 않게 한다
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        lightboxClose?.focus();
+      }
+    });
+
+    // 뒤로/앞으로 가기 (목차 #앵커 이동은 여행지가 그대로이므로 제외)
+    window.addEventListener('popstate', () => {
+      const query = readQueryFromUrl();
+      if (query === shownQuery) return;
+      if (query) triggerSearch(query);
+      else focusNewSearch();
     });
 
     window.addEventListener('scroll', Renderer.updateReadingProgress, { passive: true });
+
+    // 공유 링크(?q=경주)로 들어오면 바로 검색
+    const sharedQuery = readQueryFromUrl();
+    if (sharedQuery) triggerSearch(sharedQuery);
   }
 
   document.addEventListener('DOMContentLoaded', init);

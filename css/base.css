@@ -187,6 +187,10 @@ input {
   font-size: 0.86rem;
 }
 
+.site-footer a {
+  text-decoration: underline;
+}
+
 .site-footer p {
   margin: 0.3rem 0;
 }

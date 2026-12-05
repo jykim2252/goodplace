@@ -77,26 +77,82 @@ window.jangkimPlace.Renderer = (function () {
     if (loadingSec) loadingSec.classList.add('hidden');
   }
 
-  /** 라이트박스 열기/닫기 */
+  /** 위키백과 본문 발췌에 적용되는 라이선스 */
+  const WIKI_TEXT_LICENSE = 'CC BY-SA 4.0';
+  const WIKI_TEXT_LICENSE_URL = 'https://creativecommons.org/licenses/by-sa/4.0/deed.ko';
+
+  function externalLink(url, label) {
+    return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
+  }
+
+  /** 사진 작가 · 라이선스 · 원본 링크 (화면용 HTML) */
+  function photoCreditHtml(photo) {
+    const license = photo.license || '라이선스는 원본에서 확인';
+    return [
+      escapeHtml(photo.author || '작가 정보는 원본에서 확인'),
+      photo.licenseUrl ? externalLink(photo.licenseUrl, license) : escapeHtml(license),
+      photo.sourceUrl ? externalLink(photo.sourceUrl, '원본 보기') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  /** 사진 작가 · 라이선스 · 원본 주소 (복사용 텍스트) */
+  function photoCreditText(photo) {
+    const license = photo.license || '라이선스는 원본에서 확인';
+    return [
+      photo.author || '작가 정보는 원본에서 확인',
+      photo.licenseUrl ? `${license} (${photo.licenseUrl})` : license,
+      photo.sourceUrl,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  /**
+   * 위키미디어 썸네일 주소로 작은 화면용 srcset 속성 생성
+   * (500/960/1280px는 위키미디어가 제공하는 표준 썸네일 폭)
+   */
+  function srcsetAttr(url, sizes) {
+    const match = /\/(\d+)px-[^/]+$/.exec(url);
+    if (!match) return '';
+    const fullWidth = Number(match[1]);
+    const candidates = [500, 960, 1280]
+      .filter((w) => w < fullWidth)
+      .map((w) => `${url.replace(/\/\d+px-([^/]+)$/, `/${w}px-$1`)} ${w}w`);
+    candidates.push(`${url} ${fullWidth}w`);
+    return `srcset="${escapeHtml(candidates.join(', '))}" sizes="${sizes}"`;
+  }
+
+  /** 라이트박스 열기/닫기 (열면 닫기 버튼으로, 닫으면 원래 사진으로 포커스 이동) */
+  let lightboxOpener = null;
+
+  function isLightboxOpen() {
+    const modal = document.getElementById('lightbox');
+    return Boolean(modal) && !modal.classList.contains('hidden');
+  }
+
   function openLightbox(url, caption) {
     const modal = document.getElementById('lightbox');
     const img = document.getElementById('lightbox-img');
     const cap = document.getElementById('lightbox-caption');
     if (!modal || !img || !cap) return;
+    lightboxOpener = document.activeElement;
     img.src = url;
     img.alt = caption;
     cap.textContent = caption;
     modal.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
+    document.getElementById('lightbox-close')?.focus();
   }
 
   function closeLightbox() {
-    const modal = document.getElementById('lightbox');
-    const img = document.getElementById('lightbox-img');
-    if (!modal) return;
-    modal.classList.add('hidden');
-    if (img) img.src = '';
+    if (!isLightboxOpen()) return;
+    document.getElementById('lightbox').classList.add('hidden');
+    document.getElementById('lightbox-img')?.removeAttribute('src');
     document.body.style.overflow = '';
+    lightboxOpener?.focus?.({ preventScroll: true });
+    lightboxOpener = null;
   }
 
   /** 블로그 본문을 클립보드 복사용 플레인 텍스트로 변환 */
@@ -104,26 +160,31 @@ window.jangkimPlace.Renderer = (function () {
     const lines = [
       `${post.title}`,
       `${post.subtitle}`,
-      `위치: ${post.regionSub} (${post.coordinatesText}) | 작성일: ${post.publishedDate}`,
-      '',
-      '[프롤로그]',
-      post.prologueIntro,
-      post.prologueContext,
-      '',
+      `※ ${post.notice}`,
+      `위치: ${post.regionSub} (${post.coordinatesText}) | 생성일: ${post.publishedDate}`,
     ];
+    if (post.coverImage) lines.push(`대표 사진: ${photoCreditText(post.coverImage)}`);
+    lines.push('', '[여행지 소개]', post.prologueIntro, post.prologueContext);
+    if (post.overviewWikiUrl) {
+      lines.push(`- 소개 글 출처: 위키백과 ${post.overviewWikiUrl} (${WIKI_TEXT_LICENSE})`);
+    }
+    lines.push('');
 
     post.entries.forEach((entry) => {
       lines.push(`========================================`);
       lines.push(`${entry.index}. ${entry.title} (${entry.timeSlot} · ${entry.category})`);
       lines.push(entry.storyOpening);
       lines.push(`- 알고 가면 좋은 정보: ${entry.factHighlight}`);
+      if (entry.wikiUrl) lines.push(`- 정보 출처: 위키백과 ${entry.wikiUrl} (${WIKI_TEXT_LICENSE})`);
       lines.push(entry.storyClosing);
       lines.push(`- 여행 팁: ${entry.travelTip}`);
+      if (entry.photo) lines.push(`- 사진: ${photoCreditText(entry.photo)}`);
       lines.push('');
     });
 
-    lines.push('[여행을 마치며]');
+    lines.push('[코스 정리]');
     lines.push(post.epilogue);
+    lines.push('지도 데이터: © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)');
     lines.push('');
     lines.push(post.tags.join(' '));
     return lines.join('\n');
@@ -156,11 +217,11 @@ window.jangkimPlace.Renderer = (function () {
     if (tabNav) tabNav.classList.remove('hidden');
 
     const coverImgHtml = post.coverImage?.url
-      ? `<img class="blog-hero-bg" src="${escapeHtml(post.coverImage.url)}" alt="${escapeHtml(post.placeName)} 대표 풍경" loading="eager" referrerpolicy="no-referrer" />`
+      ? `<img class="blog-hero-bg" src="${escapeHtml(post.coverImage.url)}" ${srcsetAttr(post.coverImage.url, '100vw')} alt="${escapeHtml(post.placeName)} 대표 풍경" loading="eager" referrerpolicy="no-referrer" />`
       : '';
 
-    const coverCreditHtml = post.coverImage?.credit
-      ? `<div class="blog-cover-credit">대표 사진 출처: ${escapeHtml(post.coverImage.credit)}</div>`
+    const coverCreditHtml = post.coverImage?.url
+      ? `<div class="blog-cover-credit">대표 사진: ${photoCreditHtml(post.coverImage)}</div>`
       : '';
 
     const itineraryHtml = post.entries
@@ -181,28 +242,29 @@ window.jangkimPlace.Renderer = (function () {
 
     const spotsHtml = post.entries
       .map((entry) => {
-        const photoUrl = entry.photo?.url || post.coverImage?.url || '';
-        const photoCredit = entry.photo?.credit || post.coverImage?.credit || 'Wikimedia Commons';
+        const photo = entry.photo || post.coverImage;
         const captionText = `${entry.title} — ${post.placeName} 추천 명소 ${entry.index}`;
 
-        const photoBlock = photoUrl
+        const photoBlock = photo
           ? `
-            <div class="spot-photo-wrap" data-lightbox-url="${escapeHtml(photoUrl)}" data-lightbox-caption="${escapeHtml(captionText)}">
+            <button type="button" class="spot-photo-wrap" aria-label="${escapeHtml(entry.title)} 사진 크게 보기" data-lightbox-url="${escapeHtml(photo.url)}" data-lightbox-caption="${escapeHtml(`${captionText} (사진: ${photo.author || '작가 정보는 원본에서 확인'}${photo.license ? `, ${photo.license}` : ''})`)}">
               <img
                 class="spot-photo"
-                src="${escapeHtml(photoUrl)}"
-                alt="${escapeHtml(entry.title)} 여행 사진"
+                src="${escapeHtml(photo.url)}"
+                ${srcsetAttr(photo.url, '(max-width: 840px) 100vw, 840px')}
+                alt=""
                 loading="lazy"
                 referrerpolicy="no-referrer"
                 data-fallback-title="${escapeHtml(entry.title)}"
               />
               <span class="spot-photo-zoom-hint">사진 크게 보기</span>
-            </div>
+            </button>
           `
           : `<div class="spot-photo-wrap"><div class="spot-photo-fallback">${escapeHtml(entry.title)}</div></div>`;
+        const photoCredit = photo ? `<span class="spot-photo-credit">사진: ${photoCreditHtml(photo)}</span>` : '';
 
         const wikiLinkHtml = entry.wikiUrl
-          ? `<div class="spot-links"><a class="spot-wiki-link" href="${escapeHtml(entry.wikiUrl)}" target="_blank" rel="noopener noreferrer">웹 출처(위키백과)에서 자세히 보기 →</a></div>`
+          ? `<div class="spot-links"><a class="spot-wiki-link" href="${escapeHtml(entry.wikiUrl)}" target="_blank" rel="noopener noreferrer">출처: 위키백과에서 자세히 보기 →</a>${externalLink(WIKI_TEXT_LICENSE_URL, WIKI_TEXT_LICENSE)}</div>`
           : '';
 
         return `
@@ -225,7 +287,7 @@ window.jangkimPlace.Renderer = (function () {
               ${photoBlock}
               <figcaption class="spot-figcaption">
                 <span>${escapeHtml(captionText)}</span>
-                <span>사진: ${escapeHtml(photoCredit)}</span>
+                ${photoCredit}
               </figcaption>
             </figure>
 
@@ -234,7 +296,7 @@ window.jangkimPlace.Renderer = (function () {
 
               <div class="spot-fact-box">
                 <div class="spot-fact-label">
-                  <span>웹 검색으로 확인한 '${escapeHtml(entry.title)}' 핵심 이야기</span>
+                  <span>위키백과로 보는 '${escapeHtml(entry.title)}'</span>
                 </div>
                 <p>${escapeHtml(entry.factHighlight)}</p>
               </div>
@@ -256,7 +318,7 @@ window.jangkimPlace.Renderer = (function () {
     const tagsHtml = post.tags.map((t) => `<span class="blog-tag">${escapeHtml(t)}</span>`).join('');
 
     const overviewLinkHtml = post.overviewWikiUrl
-      ? `<a href="${escapeHtml(post.overviewWikiUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.placeName)} 지역 정보 출처 보기 →</a>`
+      ? `<a href="${escapeHtml(post.overviewWikiUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.placeName)} 소개 글 출처: 위키백과 →</a> ${externalLink(WIKI_TEXT_LICENSE_URL, WIKI_TEXT_LICENSE)}`
       : '';
 
     container.innerHTML = `
@@ -269,7 +331,7 @@ window.jangkimPlace.Renderer = (function () {
             <h1 class="blog-title">${escapeHtml(post.title)}</h1>
             <p class="blog-subtitle">${escapeHtml(post.subtitle)}</p>
             <div class="blog-meta-row">
-              <span>작성일 ${escapeHtml(post.publishedDate)}</span>
+              <span>생성일 ${escapeHtml(post.publishedDate)}</span>
               <span>·</span>
               <span>읽는 시간 약 ${post.readMinutes}분</span>
               <span>·</span>
@@ -282,9 +344,11 @@ window.jangkimPlace.Renderer = (function () {
         </section>
 
         <div class="blog-article">
+          <p class="auto-notice"><strong>안내</strong> ${escapeHtml(post.notice)}</p>
+
           <section class="blog-prologue">
-            <span class="section-kicker">PROLOGUE · 여행을 시작하며</span>
-            <h2>${escapeHtml(post.placeName)}의 공기를 마주한 첫 순간</h2>
+            <span class="section-kicker">GUIDE · 여행지 소개</span>
+            <h2>${escapeHtml(post.placeName)} 한눈에 알아보기</h2>
             <p>${escapeHtml(post.prologueIntro)}</p>
             <blockquote class="place-fact-quote">
               <div>${escapeHtml(post.prologueContext)}</div>
@@ -295,18 +359,18 @@ window.jangkimPlace.Renderer = (function () {
           <nav class="itinerary-card" aria-label="추천 여행 5곳 목차">
             <div class="itinerary-header">
               <h2>${post.isAdditional ? `${escapeHtml(post.placeName)} 추가 추천지 ${post.round}탄 (${post.entries.length}곳)` : `한눈에 보는 ${escapeHtml(post.placeName)} 인기 코스 TOP ${post.entries.length}`}</h2>
-              <span>장소를 클릭하면 해당 여행기로 이동합니다</span>
+              <span>장소를 클릭하면 해당 안내로 이동합니다</span>
             </div>
             <ol class="itinerary-list">${itineraryHtml}</ol>
           </nav>
 
-          <section class="spot-list" aria-label="추천 명소 상세 여행기">
+          <section class="spot-list" aria-label="추천 명소 상세 안내">
             ${spotsHtml}
           </section>
 
           <section class="blog-epilogue">
-            <span class="section-kicker">EPILOGUE · 여행을 마치며</span>
-            <h2>${escapeHtml(post.placeName)}에서의 하루를 기록하며</h2>
+            <span class="section-kicker">SUMMARY · 코스 정리</span>
+            <h2>${escapeHtml(post.placeName)} 추천 코스 정리</h2>
             <p>${escapeHtml(post.epilogue)}</p>
             <div class="blog-tags">${tagsHtml}</div>
             <div class="blog-action-bar">
@@ -322,16 +386,14 @@ window.jangkimPlace.Renderer = (function () {
 
     container.classList.remove('hidden');
 
-    // 이미지 로드 실패 시 안전한 시각 폴백 바인딩
+    // 이미지 로드 실패 시 제목 카드로 교체 (표시되지 않는 사진의 출처도 함께 제거)
     container.querySelectorAll('img.spot-photo').forEach((img) => {
       img.addEventListener('error', () => {
-        const wrap = img.closest('.spot-photo-wrap');
-        const fallbackTitle = img.dataset.fallbackTitle || post.placeName;
-        if (post.coverImage?.url && img.src !== post.coverImage.url) {
-          img.src = post.coverImage.url;
-        } else if (wrap) {
-          wrap.innerHTML = `<div class="spot-photo-fallback">${escapeHtml(fallbackTitle)}</div>`;
-        }
+        const fallback = document.createElement('div');
+        fallback.className = 'spot-photo-wrap';
+        fallback.innerHTML = `<div class="spot-photo-fallback">${escapeHtml(img.dataset.fallbackTitle || post.placeName)}</div>`;
+        img.closest('.spot-figure')?.querySelector('.spot-photo-credit')?.remove();
+        img.closest('.spot-photo-wrap')?.replaceWith(fallback);
       });
     });
 
@@ -339,6 +401,7 @@ window.jangkimPlace.Renderer = (function () {
     if (heroBg) {
       heroBg.addEventListener('error', () => {
         heroBg.remove();
+        container.querySelector('.blog-cover-credit')?.remove();
       });
     }
 
@@ -397,6 +460,7 @@ window.jangkimPlace.Renderer = (function () {
     copyCurrentBlogPost,
     openLightbox,
     closeLightbox,
+    isLightboxOpen,
     showToast,
     updateReadingProgress,
   };

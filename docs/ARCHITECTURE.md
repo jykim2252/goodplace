@@ -12,7 +12,7 @@ flowchart LR
     S --> W1[Wikipedia 검색 + GeoSearch]
     S --> W2[Pageviews 대중 인기도 랭킹]
     S --> W3[PageImages + Wikimedia Commons\n실사 사진 수집]
-    W1 & W2 & W3 --> B[blogWriter.js\n1인칭 여행 블로그 스토리 생성]
+    W1 & W2 & W3 --> B[blogWriter.js\n안내형 여행 블로그 생성]
     B --> R[renderer.js\n매거진형 블로그 화면 렌더링]
 ```
 
@@ -23,7 +23,7 @@ flowchart LR
 | `js/config.js` | 전역 설정 및 사전 | API 엔드포인트, 허용 지명 타입(`place`/`boundary`/`natural`), 비지명 차단 목록, 관광/비관광 키워드 가중치 |
 | `js/validator.js` | 지명 검증기 | 입력 정규화, 비지명 사전 차단, Nominatim 지리 엔티티 검증, Wikipedia 보조 검증 |
 | `js/searchService.js` | 실시간 웹 검색 엔진 | 지명 대표 정보 수집, 다중 쿼리/좌표 기반 명소 후보 추출, 조회수 기반 인기 Top 5 선정, 고화질 실사 사진 매칭 |
-| `js/blogWriter.js` | 여행 블로그 작가 | 수집된 실제 사실(설명, 위치, 좌표, 거리, 출처)을 바탕으로 프롤로그, 5곳 체험기, 여행 팁, 에필로그 작성 |
+| `js/blogWriter.js` | 여행 블로그 작가 | 수집된 실제 사실(설명, 위치, 좌표, 거리, 출처)을 바탕으로 여행지 소개, 5곳 안내, 여행 팁, 코스 정리 작성 |
 | `js/renderer.js` | UI 렌더러 | 단계별 로딩 인디케이터, 블로그 HTML 생성, 스크롤 진행바, 목차 이동, 사진 라이트박스, 복사/인쇄 |
 | `js/app.js` | 컨트롤러 | 폼 제출, 인기 칩 클릭, 최근 검색 기록(`localStorage`), 에러 핸들링, 화면 상태 전환 |
 
