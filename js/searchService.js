@@ -13,6 +13,7 @@ window.jangkimPlace.SearchService = (function () {
     ADMIN_UNIT_TITLE_REGEX,
     NON_SPOT_EXTRACT_REGEX,
     BAD_IMAGE_REGEX,
+    fetchWithTimeout,
   } = window.jangkimPlace.Config;
 
   /** 중복 제거용 명소 제목 키 정규화 */
@@ -75,7 +76,7 @@ window.jangkimPlace.SearchService = (function () {
       ...paramsObj,
     });
     try {
-      const res = await fetch(`${endpoint}?${params.toString()}`);
+      const res = await fetchWithTimeout(`${endpoint}?${params.toString()}`);
       if (!res.ok) return null;
       return await res.json();
     } catch (_err) {
@@ -515,67 +516,26 @@ window.jangkimPlace.SearchService = (function () {
   async function enrichPhotos(place, overview, spots, existingUsedUrls = null) {
     const usedUrls = existingUsedUrls ? new Set(existingUsedUrls) : new Set();
 
-    // 히어로 커버 사진 확보
-    let coverImage = overview.coverImage;
-    if (coverImage?.url) {
-      usedUrls.add(coverImage.url);
-    } else {
-      const coverCandidates = await searchCommonsPhotos(
-        `${place.enName || place.koName} skyline OR panorama OR landscape`,
-        usedUrls,
-        1
-      );
-      if (coverCandidates[0]) {
-        coverImage = coverCandidates[0];
-      } else {
-        const fallbackCover = await searchCommonsPhotos(place.koName, usedUrls, 1);
-        coverImage = fallbackCover[0] || null;
-      }
-    }
+    if (overview.coverImage?.url) usedUrls.add(overview.coverImage.url);
 
-    // 각 명소별 사진 확인 및 부족한 명소는 Wikimedia Commons 실시간 검색
-    for (const spot of spots) {
-      if (spot.photo?.url && !usedUrls.has(spot.photo.url)) {
-        usedUrls.add(spot.photo.url);
-        continue;
-      }
+    // 사진이 없거나 겹치는 명소만 Wikimedia Commons에서 동시에 검색
+    // (다른 장소 사진이 붙지 않도록 명소 이름으로만 찾고, 없으면 제목 카드로 표시)
+    const missingSpots = spots.filter((spot) => {
+      if (!spot.photo?.url || usedUrls.has(spot.photo.url)) return true;
+      usedUrls.add(spot.photo.url);
+      return false;
+    });
+    await Promise.all(
+      missingSpots.map(async (spot) => {
+        let found = await searchCommonsPhotos(`${spot.title} ${place.cleanKoName}`, usedUrls, 1);
+        if (!found[0]) found = await searchCommonsPhotos(spot.title, usedUrls, 1);
+        spot.photo = found[0] || null;
+      })
+    );
 
-      // 1차: 명소명 + 지명으로 Commons 검색
-      let found = await searchCommonsPhotos(`${spot.title} ${place.cleanKoName}`, usedUrls, 1);
-      // 2차: 명소명 단독 검색
-      if (!found[0]) {
-        found = await searchCommonsPhotos(spot.title, usedUrls, 1);
-      }
-      if (found[0]) {
-        spot.photo = found[0];
-      } else {
-        spot.photo = null;
-      }
-    }
-
-    // 여전히 사진이 비어있는 명소가 있다면 여행지 대표 풍경 사진 풀에서 중복 없이 배정
-    const missingSpots = spots.filter((s) => !s.photo);
-    if (missingSpots.length > 0 || !coverImage) {
-      const needed = missingSpots.length + (coverImage ? 0 : 1);
-      const pool = await searchCommonsPhotos(`${place.enName || place.koName} view OR travel OR landmark`, usedUrls, needed + 3);
-      let idx = 0;
-
-      if (!coverImage && pool[idx]) {
-        coverImage = pool[idx++];
-      }
-      for (const spot of missingSpots) {
-        if (pool[idx]) {
-          spot.photo = pool[idx++];
-        } else if (coverImage) {
-          spot.photo = { ...coverImage };
-        }
-      }
-    }
-
-    // 커버가 끝까지 비었다면 첫 번째 명소 사진을 커버로 사용
-    if (!coverImage && spots[0]?.photo) {
-      coverImage = { ...spots[0].photo };
-    }
+    // 여행지 대표 사진이 없으면 첫 번째 명소 사진을 커버로 사용
+    const firstPhoto = spots.find((spot) => spot.photo)?.photo;
+    const coverImage = overview.coverImage || (firstPhoto ? { ...firstPhoto } : null);
 
     await attachPhotoLicenses([coverImage, ...spots.map((s) => s.photo)].filter(Boolean));
 
@@ -619,9 +579,8 @@ window.jangkimPlace.SearchService = (function () {
       if (scored) evaluated.push(scored);
     }
 
-    // 해외 지명이거나 한국어 후보가 12개 미만이면 영문 Wikipedia로 보강 검색 (추가 추천지 확보 포함)
-    const isForeign = place.countryCode && place.countryCode !== 'KR';
-    if (evaluated.length < 12 || isForeign) {
+    // 한국어 후보가 12개 미만이면 영문 Wikipedia로 보강 검색 (추가 추천지 확보 포함)
+    if (evaluated.length < 12) {
       const enName = overview.enTitle || place.enName || place.koName;
       const [enSearch, enGeo] = await Promise.all([
         queryEnWikiBySearch(`${enName} tourist attraction OR landmark OR museum OR park OR temple`, 25),

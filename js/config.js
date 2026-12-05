@@ -4,6 +4,13 @@
 window.jangkimPlace = window.jangkimPlace || {};
 
 window.jangkimPlace.Config = {
+  /** 모바일 통신이 끊겨도 화면이 멈추지 않도록 10초 뒤 요청을 취소하는 fetch */
+  fetchWithTimeout(url, options = {}) {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 10000);
+    return fetch(url, { ...options, signal: controller.signal });
+  },
+
   API: {
     NOMINATIM: 'https://nominatim.openstreetmap.org/search',
     KO_WIKI: 'https://ko.wikipedia.org/w/api.php',

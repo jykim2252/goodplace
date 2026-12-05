@@ -34,7 +34,11 @@ window.jangkimPlace.Renderer = (function () {
     const searchCard = document.getElementById('search-card');
 
     if (msgEl) msgEl.textContent = message;
-    if (alertBox) alertBox.classList.remove('hidden');
+    if (alertBox) {
+      alertBox.classList.remove('hidden');
+      // 화면이 아래로 내려가 있어도 안내가 보이게 한다
+      alertBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
 
     if (searchCard) {
       searchCard.classList.remove('shake');
@@ -56,7 +60,11 @@ window.jangkimPlace.Renderer = (function () {
     const msgEl = document.getElementById('loading-message');
 
     if (blogSec) blogSec.classList.add('hidden');
-    if (loadingSec) loadingSec.classList.remove('hidden');
+    if (loadingSec?.classList.contains('hidden')) {
+      loadingSec.classList.remove('hidden');
+      // 모바일에서는 진행 상태가 화면 아래쪽에 있어 멈춘 것처럼 보이므로 바로 보여 준다
+      loadingSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
 
     if (titleEl) titleEl.textContent = `'${placeQuery}' 여행 블로그를 준비하고 있습니다`;
     if (msgEl) {
@@ -242,7 +250,7 @@ window.jangkimPlace.Renderer = (function () {
 
     const spotsHtml = post.entries
       .map((entry) => {
-        const photo = entry.photo || post.coverImage;
+        const photo = entry.photo;
         const captionText = `${entry.title} — ${post.placeName} 추천 명소 ${entry.index}`;
 
         const photoBlock = photo

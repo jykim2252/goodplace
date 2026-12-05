@@ -5,7 +5,7 @@
 window.jangkimPlace = window.jangkimPlace || {};
 
 window.jangkimPlace.Validator = (function () {
-  const { API, ALLOWED_PLACE_CLASSES, ALLOWED_PLACE_TYPES, BLOCKED_OSM_CLASSES, NON_PLACE_BLOCKLIST, WIKI_GEO_POSITIVE_REGEX, WIKI_NON_GEO_REGEX } =
+  const { API, ALLOWED_PLACE_CLASSES, ALLOWED_PLACE_TYPES, BLOCKED_OSM_CLASSES, NON_PLACE_BLOCKLIST, WIKI_GEO_POSITIVE_REGEX, WIKI_NON_GEO_REGEX, fetchWithTimeout } =
     window.jangkimPlace.Config;
 
   /** 동일 세션 내 반복 지명 검증 요청 캐시 */
@@ -236,7 +236,7 @@ window.jangkimPlace.Validator = (function () {
     const request = nominatimQueue.then(async () => {
       await waitForNominatimSlot();
       try {
-        const res = await fetch(`${API.NOMINATIM}?${params}`, {
+        const res = await fetchWithTimeout(`${API.NOMINATIM}?${params}`, {
           headers: { Accept: 'application/json' },
         });
         if (!res.ok) return null;
@@ -290,7 +290,7 @@ window.jangkimPlace.Validator = (function () {
         lllang: 'en',
       });
 
-      const res = await fetch(`${API.KO_WIKI}?${params.toString()}`);
+      const res = await fetchWithTimeout(`${API.KO_WIKI}?${params.toString()}`);
       if (!res.ok) return { isGeo: false, isExplicitNonGeo: false };
       const data = await res.json();
       const pages = data?.query?.pages || {};
@@ -360,11 +360,15 @@ window.jangkimPlace.Validator = (function () {
     }
 
     // 1. OpenStreetMap Nominatim 지명 검색(1초 간격 순차) + Wikipedia 교차 확인
-    const [nomPrimary, nomSettlement, wikiCheck] = await Promise.all([
-      queryNominatim({ q: query }),
-      queryNominatim({ q: query, featureType: 'settlement' }),
-      crossCheckWikipedia(query),
-    ]);
+    const [nomPrimary, wikiCheck] = await Promise.all([queryNominatim({ q: query }), crossCheckWikipedia(query)]);
+
+    // 첫 조회에서 도시·섬·국가급 지명을 찾았으면 두 번째 조회(1초 대기)를 생략한다
+    const hasMajorPlace = (nomPrimary || []).some(
+      (item) =>
+        isValidNominatimCandidate(query, item) &&
+        /^(city|island|state|province|country|town|county)$/.test(item.addresstype || item.type || '')
+    );
+    const nomSettlement = hasMajorPlace ? [] : await queryNominatim({ q: query, featureType: 'settlement' });
 
     let lookupFailed = !nomPrimary || !nomSettlement;
     let combinedNom = [...(nomPrimary || []), ...(nomSettlement || [])];
